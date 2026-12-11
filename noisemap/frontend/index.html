@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Noise map</title>
+<style>
+:root{--paper:#f1f3f0;--panel:#fbfcfa;--ink:#16262c;--muted:#5f7077;--line:#d3dad6;--accent:#0b6e79;--bad:#b3261e;--ok:#2e7d4f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.4 "IBM Plex Sans","Segoe UI","Noto Sans","DejaVu Sans",sans-serif}
+header{display:flex;align-items:baseline;gap:18px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:18px;margin:0;font-weight:650;letter-spacing:.01em}
+#conn{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#aab4b0;margin-right:6px;vertical-align:baseline}
+.dot.on{background:var(--ok)}.dot.bad{background:var(--bad)}
+main{display:grid;grid-template-columns:340px 1fr;gap:16px;padding:16px 20px;align-items:start}
+aside{display:flex;flex-direction:column;gap:14px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px}
+.box h2{font-size:14px;margin:0 0 8px;font-weight:650}
+label{display:grid;grid-template-columns:1fr 130px;align-items:center;gap:8px;margin:6px 0;color:var(--muted)}
+input,select,button{font:inherit;color:var(--ink)}
+input[type=number],select{width:100%;padding:4px 6px;border:1px solid var(--line);border-radius:4px;background:#fff}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input[type=range]{width:100%}
+button{padding:4px 10px;border:1px solid var(--line);border-radius:4px;background:#fff;cursor:pointer}
+button:hover{border-color:var(--accent)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{font-weight:500;color:var(--muted);text-align:left;font-size:12px;padding:2px 3px}
+td{padding:2px 3px}
+td input{width:58px;padding:2px 4px;border:1px solid var(--line);border-radius:3px}
+td.val{text-align:right;font-weight:600}
+td.x button{padding:0 6px;border:none;background:none;color:var(--muted)}
+.empty{color:var(--muted);margin:4px 0}
+.stage{display:flex;flex-direction:column;gap:12px;min-width:0}
+.mapwrap{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px}
+#map{width:100%;display:block;touch-action:none;cursor:crosshair;border-radius:3px}
+#probe{position:absolute;right:16px;top:14px;background:rgba(251,252,250,.92);padding:2px 8px;border-radius:4px;font-variant-numeric:tabular-nums;pointer-events:none}
+#legend{display:flex;align-items:center;gap:8px;margin-top:8px;color:var(--muted);font-size:12px}
+#legend .bar{flex:1;height:10px;border-radius:5px}
+.chartwrap{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px}
+#chart{width:100%;height:190px;display:block}
+.key{display:flex;gap:16px;color:var(--muted);font-size:12px;margin-bottom:4px}
+.key i{display:inline-block;width:14px;height:3px;margin-right:5px;vertical-align:middle}
+details summary{cursor:pointer;font-weight:650}
+.note{color:var(--muted);font-size:12px;margin:6px 0 0}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Noise map</h1>
+  <span id="conn"></span>
+</header>
+<main>
+<aside>
+  <details class="box" open>
+    <summary>Site setup</summary>
+    <label>Environment<select id="profile"><option value="indoor">Indoor</option><option value="outdoor">Outdoor</option></select></label>
+    <label>Width (m)<input id="w" type="number" min="1" step="0.5"></label>
+    <label>Depth (m)<input id="h" type="number" min="1" step="0.5"></label>
+    <label>Data source<select id="mode"><option value="live">Live sensors (MQTT)</option><option value="sim">Simulator</option></select></label>
+    <label id="countRow">Simulated sensors<input id="count" type="number" min="1" max="64"></label>
+    <label>IDW power<input id="power" type="number" min="0.5" max="6" step="0.5"></label>
+    <label>Contour every<select id="cstep"><option value="3">3 dB</option><option value="5" selected>5 dB</option><option value="10">10 dB</option></select></label>
+    <label>Heatmap opacity<input id="opacity" type="range" min="20" max="100" value="85"></label>
+    <label>Floor plan<input id="plan" type="file" accept="image/*"></label>
+    <p class="note">The floor plan is stretched to the site size and kept in this browser tab only.</p>
+  </details>
+  <section class="box">
+    <h2>Sensors <span id="sensorCount" style="color:var(--muted);font-weight:400"></span></h2>
+    <table><thead><tr><th></th><th>ID</th><th>x (m)</th><th>y (m)</th><th style="text-align:right">dB</th><th></th></tr></thead><tbody id="sensors"></tbody></table>
+    <p class="empty" id="sensorsEmpty">No sensors yet. Power on an ESP32 node and it appears here by itself.</p>
+  </section>
+  <section class="box" id="srcBox">
+    <h2>Virtual sources</h2>
+    <table><thead><tr><th>x (m)</th><th>y (m)</th><th>dB @ 1 m</th><th></th></tr></thead><tbody id="sources"></tbody></table>
+    <button id="addSrc" style="margin-top:6px">Add source</button>
+  </section>
+  <section class="box">
+    <h2>Connection</h2>
+    <div id="net" class="empty"></div>
+  </section>
+</aside>
+<section class="stage">
+  <div class="mapwrap">
+    <canvas id="map"></canvas><div id="probe"></div>
+    <div id="legend"></div>
+  </div>
+  <div class="chartwrap">
+    <div class="key"><span><i style="background:#0b6e79"></i>Leq</span><span><i style="background:#c1272d"></i>Max</span><span><i style="background:#7a8a91"></i>Min</span><span id="chartNow" style="margin-left:auto;font-variant-numeric:tabular-nums"></span></div>
+    <canvas id="chart"></canvas>
+  </div>
+</section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const CID = Math.random().toString(36).slice(2);
+const RAMP = [[30,[31,59,92]],[45,[42,127,142]],[55,[123,182,98]],[65,[242,208,75]],[75,[238,132,52]],[90,[193,39,45]],[105,[91,15,42]]];
+let cfg = null, readings = {}, status = {online: [], mqtt: {}}, hist = [], plan = null, dirty = true, drag = null, field = null, saveT = null;
+
+function color(db){
+  if (db <= RAMP[0][0]) return RAMP[0][1];
+  for (let i = 1; i < RAMP.length; i++) if (db <= RAMP[i][0]) {
+    const [a, ca] = RAMP[i-1], [b, cb] = RAMP[i], t = (db - a) / (b - a);
+    return ca.map((v, k) => v + (cb[k] - v) * t);
+  }
+  return RAMP[RAMP.length-1][1];
+}
+$('#legend').innerHTML = '<span>30 dB</span><div class="bar" style="background:linear-gradient(90deg,' +
+  RAMP.map(([d,c]) => `rgb(${c}) ${(d-30)/75*100}%`).join(',') + ')"></div><span>105 dB</span>';
+
+// ---------- server link ----------
+function connect(){
+  const ws = new WebSocket(`ws://${location.host}/ws/telemetry?cid=${CID}`);
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'snapshot') { cfg = m.config; readings = m.readings; status = m; fillSetup(); buildTables(); }
+    else if (m.type === 'config') { if (!drag) { cfg = m.config; fillSetup(); buildTables(); } }
+    else if (m.type === 'reading') { readings[m.sensor_id] = m; }
+    else if (m.type === 'status') { status = m; }
+    dirty = true; refreshLive();
+  };
+  ws.onclose = () => { $('#conn').innerHTML = '<span class="dot bad"></span>Backend disconnected, retrying'; setTimeout(connect, 1500); };
+}
+function save(){
+  clearTimeout(saveT);
+  saveT = setTimeout(() => fetch(`/api/config?cid=${CID}`, {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(cfg)}), 250);
+}
+
+// ---------- setup form ----------
+function fillSetup(){
+  $('#profile').value = cfg.profile; $('#w').value = cfg.area.w; $('#h').value = cfg.area.h;
+  $('#mode').value = cfg.mode; $('#count').value = cfg.sensor_count; $('#power').value = cfg.idw_power;
+  $('#countRow').style.display = cfg.mode === 'sim' ? '' : 'none';
+  $('#srcBox').style.display = cfg.mode === 'sim' ? '' : 'none';
+}
+function bind(id, fn){ $(id).addEventListener('change', () => { fn(); save(); buildTables(); fillSetup(); dirty = true; }); }
+bind('#profile', () => cfg.profile = $('#profile').value);
+bind('#w', () => cfg.area.w = Math.max(1, +$('#w').value || 1));
+bind('#h', () => cfg.area.h = Math.max(1, +$('#h').value || 1));
+bind('#mode', () => cfg.mode = $('#mode').value);
+bind('#count', () => cfg.sensor_count = Math.min(64, Math.max(1, +$('#count').value || 1)));
+bind('#power', () => cfg.idw_power = Math.min(6, Math.max(0.5, +$('#power').value || 2)));
+$('#cstep').onchange = $('#opacity').oninput = () => dirty = true;
+$('#plan').onchange = e => {
+  const f = e.target.files[0]; if (!f) { plan = null; dirty = true; return; }
+  const img = new Image(); img.onload = () => { plan = img; dirty = true; }; img.src = URL.createObjectURL(f);
+};
+$('#addSrc').onclick = () => { cfg.sources.push({id: 'v' + (cfg.sources.length + 1), x: cfg.area.w/2, y: cfg.area.h/2, db: 90}); save(); buildTables(); dirty = true; };
+
+// ---------- tables ----------
+const natural = (a, b) => a.localeCompare(b, undefined, {numeric: true});
+function numInput(val, on){
+  const i = document.createElement('input'); i.type = 'number'; i.step = '0.1'; i.value = val;
+  i.onchange = () => { on(+i.value || 0); save(); dirty = true; }; return i;
+}
+function buildTables(){
+  const tb = $('#sensors'); tb.innerHTML = '';
+  const ids = Object.keys(cfg.sensors).sort(natural);
+  $('#sensorsEmpty').style.display = ids.length ? 'none' : '';
+  for (const id of ids) {
+    const p = cfg.sensors[id], tr = document.createElement('tr');
+    tr.innerHTML = `<td><span class="dot" id="d-${id}"></span></td><td>${id}</td><td></td><td></td><td class="val" id="v-${id}">-</td><td class="x"><button title="Remove sensor" aria-label="Remove ${id}">×</button></td>`;
+    tr.children[2].append(numInput(p.x, v => p.x = v)); tr.children[3].append(numInput(p.y, v => p.y = v));
+    tr.querySelector('button').onclick = () => { delete cfg.sensors[id]; delete readings[id]; save(); buildTables(); dirty = true; };
+    tb.append(tr);
+  }
+  const sb = $('#sources'); sb.innerHTML = '';
+  cfg.sources.forEach((s, i) => {
+    const tr = document.createElement('tr'); tr.innerHTML = '<td></td><td></td><td></td><td class="x"><button aria-label="Remove source">×</button></td>';
+    tr.children[0].append(numInput(s.x, v => s.x = v)); tr.children[1].append(numInput(s.y, v => s.y = v)); tr.children[2].append(numInput(s.db, v => s.db = v));
+    tr.querySelector('button').onclick = () => { cfg.sources.splice(i, 1); save(); buildTables(); dirty = true; };
+    sb.append(tr);
+  });
+}
+function isOnline(id){ return status.online && status.online.includes(id); }
+function refreshLive(){
+  if (!cfg) return;
+  const ids = Object.keys(cfg.sensors), on = ids.filter(isOnline).length;
+  $('#sensorCount').textContent = `(${on}/${ids.length} online)`;
+  for (const id of ids) {
+    const d = $('#d-' + id), v = $('#v-' + id), r = readings[id];
+    if (d) d.className = 'dot ' + (isOnline(id) ? 'on' : '');
+    if (v) v.textContent = r && isOnline(id) ? r.spl_db.toFixed(1) : '-';
+  }
+  const m = status.mqtt || {};
+  $('#conn').innerHTML = cfg.mode === 'sim' ? '<span class="dot on"></span>Simulator running'
+    : `<span class="dot ${m.connected ? 'on' : 'bad'}"></span>Broker ${m.connected ? 'connected' : 'unreachable'}, ${on} sensor${on === 1 ? '' : 's'} online`;
+  $('#net').textContent = `MQTT broker port ${m.port || '-'}. Nodes find it automatically via UDP 4210 and appear here when they send their first reading.`;
+}
+
+// ---------- field ----------
+function liveSensors(){
+  return Object.keys(cfg.sensors).filter(id => readings[id] && isOnline(id))
+    .map(id => ({x: cfg.sensors[id].x, y: cfg.sensors[id].y, v: readings[id].spl_db}));
+}
+function computeField(pts){
+  const nx = 90, ny = Math.min(140, Math.max(2, Math.round(nx * cfg.area.h / cfg.area.w)));
+  const f = new Float32Array(nx * ny), p = cfg.idw_power;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const x = (i + .5) / nx * cfg.area.w, y = (j + .5) / ny * cfg.area.h;
+    let num = 0, den = 0, hit = null;
+    for (const s of pts) {
+      const d = Math.hypot(x - s.x, y - s.y);
+      if (d < 0.05) { hit = s.v; break; }
+      const w = 1 / Math.pow(d, p); num += w * s.v; den += w;
+    }
+    f[j*nx + i] = hit !== null ? hit : num / den;
+  }
+  return {nx, ny, f};
+}
+function contours(g, F, level, W, H){
+  const {nx, ny, f} = F, sx = W / nx, sy = H / ny, at = (i, j) => f[j*nx + i];
+  g.beginPath();
+  for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+    const a = at(i,j), b = at(i+1,j), c = at(i+1,j+1), d = at(i,j+1);
+    const k = (a > level ? 8 : 0) | (b > level ? 4 : 0) | (c > level ? 2 : 0) | (d > level ? 1 : 0);
+    if (k === 0 || k === 15) continue;
+    const t = (p, q) => (level - p) / (q - p);
+    const T = () => [(i + t(a,b) + .5) * sx, (j + .5) * sy], R = () => [(i + 1 + .5) * sx, (j + t(b,c) + .5) * sy];
+    const B = () => [(i + t(d,c) + .5) * sx, (j + 1 + .5) * sy], L = () => [(i + .5) * sx, (j + t(a,d) + .5) * sy];
+    const segs = {1:[[L,B]],2:[[B,R]],3:[[L,R]],4:[[T,R]],5:[[T,L],[B,R]],6:[[T,B]],7:[[T,L]],8:[[T,L]],9:[[T,B]],10:[[T,R],[L,B]],11:[[T,R]],12:[[L,R]],13:[[B,R]],14:[[L,B]]}[k];
+    for (const [e1, e2] of segs) { const p1 = e1(), p2 = e2(); g.moveTo(p1[0], p1[1]); g.lineTo(p2[0], p2[1]); }
+  }
+  g.stroke();
+}
+
+// ---------- drawing ----------
+const off = document.createElement('canvas');
+function px(x){ return x / cfg.area.w * $('#map').clientWidth; }
+function py(y){ return y / cfg.area.h * $('#map').clientHeight; }
+function niceStep(len){ const raw = len / 8, p = Math.pow(10, Math.floor(Math.log10(raw))); return [1,2,5,10].map(m => m * p).find(s => s >= raw) || p * 10; }
+
+function draw(){
+  const c = $('#map'), g = c.getContext('2d'), dpr = window.devicePixelRatio || 1;
+  c.style.aspectRatio = `${cfg.area.w} / ${cfg.area.h}`;
+  const W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#e7ebe8'; g.fillRect(0, 0, W, H);
+  if (plan) g.drawImage(plan, 0, 0, W, H);
+  const pts = liveSensors(); field = null;
+  if (pts.length) {
+    field = computeField(pts);
+    off.width = field.nx; off.height = field.ny;
+    const o = off.getContext('2d'), img = o.createImageData(field.nx, field.ny);
+    for (let k = 0; k < field.f.length; k++) { const c3 = color(field.f[k]); img.data.set([c3[0], c3[1], c3[2], 255], k * 4); }
+    o.putImageData(img, 0, 0);
+    g.save(); g.globalAlpha = $('#opacity').value / 100; g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.drawImage(off, 0, 0, W, H); g.restore();
+    const step = +$('#cstep').value, lo = Math.min(...field.f), hi = Math.max(...field.f);
+    for (let L = Math.ceil(lo / step) * step; L <= hi; L += step) {
+      g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = L % 10 === 0 ? 1.8 : 0.9; contours(g, field, L, W, H);
+    }
+  } else {
+    g.fillStyle = '#5f7077'; g.font = '15px sans-serif'; g.textAlign = 'center';
+    g.fillText(cfg.mode === 'live' ? 'Waiting for sensors. Power on a node, or switch the data source to Simulator.' : 'Starting simulator', W/2, H/2);
+  }
+  // axes
+  const sx = niceStep(cfg.area.w), sy = niceStep(cfg.area.h);
+  g.fillStyle = 'rgba(22,38,44,.7)'; g.font = '11px sans-serif'; g.textAlign = 'center';
+  for (let x = 0; x <= cfg.area.w + 1e-6; x += sx) g.fillText(x + ' m', Math.min(Math.max(px(x), 14), W - 14), H - 4);
+  g.textAlign = 'left';
+  for (let y = sy; y <= cfg.area.h + 1e-6; y += sy) g.fillText(y + ' m', 4, Math.min(py(y) - 3, H - 16));
+  // virtual sources
+  if (cfg.mode === 'sim') for (const s of cfg.sources) {
+    const X = px(s.x), Y = py(s.y); g.fillStyle = '#16262c'; g.beginPath(); g.moveTo(X, Y - 9); g.lineTo(X + 8, Y + 6); g.lineTo(X - 8, Y + 6); g.closePath(); g.fill();
+  }
+  // sensors
+  g.font = '600 12px sans-serif'; g.textAlign = 'center';
+  for (const [id, p] of Object.entries(cfg.sensors)) {
+    const X = px(p.x), Y = py(p.y), on = isOnline(id), r = readings[id];
+    g.beginPath(); g.arc(X, Y, 8, 0, 7); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 2.5; g.strokeStyle = on ? '#16262c' : '#9aa5a1'; g.stroke();
+    g.fillStyle = '#16262c'; g.fillText(id + (on && r ? '  ' + r.spl_db.toFixed(0) : ''), X, Y - 13);
+  }
+  dirty = false;
+}
+
+function drawChart(){
+  const c = $('#chart'), g = c.getContext('2d'), dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const L = 34, B = 16, lo = 30, hi = Math.max(80, ...hist.map(h => h.max + 3));
+  const X = i => L + (W - L - 4) * (i / Math.max(1, 599)), Y = v => (H - B) - (H - B - 6) * (v - lo) / (hi - lo);
+  g.font = '11px sans-serif'; g.fillStyle = '#5f7077'; g.strokeStyle = '#e1e6e3'; g.lineWidth = 1; g.textAlign = 'right';
+  for (let v = 30; v <= hi; v += 10) { g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(W, Y(v)); g.stroke(); g.fillText(v, L - 5, Y(v) + 4); }
+  g.textAlign = 'left'; g.fillText('-10 min', L, H - 2); g.textAlign = 'right'; g.fillText('now', W - 4, H - 2);
+  const off0 = 600 - hist.length;
+  for (const [k, col, w] of [['min', '#7a8a91', 1.2], ['max', '#c1272d', 1.2], ['leq', '#0b6e79', 2.2]]) {
+    g.beginPath(); g.strokeStyle = col; g.lineWidth = w;
+    hist.forEach((h, i) => i ? g.lineTo(X(i + off0), Y(h[k])) : g.moveTo(X(i + off0), Y(h[k]))); g.stroke();
+  }
+}
+setInterval(() => {   // 1 Hz: record aggregate for the trend chart
+  if (!cfg) return;
+  const v = Object.keys(cfg.sensors).filter(isOnline).map(id => readings[id] && readings[id].spl_db).filter(x => x !== undefined);
+  if (v.length) {
+    const leq = 10 * Math.log10(v.reduce((a, b) => a + Math.pow(10, b / 10), 0) / v.length);
+    hist.push({leq, max: Math.max(...v), min: Math.min(...v)}); if (hist.length > 600) hist.shift();
+    $('#chartNow').textContent = `Leq ${leq.toFixed(1)}  Max ${Math.max(...v).toFixed(1)}  Min ${Math.min(...v).toFixed(1)} dB`;
+  }
+  drawChart(); dirty = true;
+}, 1000);
+setInterval(() => { if (cfg && dirty) draw(); }, 80);
+window.addEventListener('resize', () => { dirty = true; });
+
+// ---------- dragging ----------
+function hit(e){
+  const r = $('#map').getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const cand = Object.entries(cfg.sensors).map(([id, p]) => ({kind: 'sensor', id, p}));
+  if (cfg.mode === 'sim') cfg.sources.forEach((p, i) => cand.push({kind: 'source', id: i, p}));
+  return {x, y, t: cand.find(c => Math.hypot(px(c.p.x) - x, py(c.p.y) - y) < 14)};
+}
+$('#map').addEventListener('pointerdown', e => { const h = hit(e); if (h.t) { drag = h.t; $('#map').setPointerCapture(e.pointerId); } });
+$('#map').addEventListener('pointermove', e => {
+  if (!cfg) return;
+  const h = hit(e), W = $('#map').clientWidth, H = $('#map').clientHeight;
+  if (drag) {
+    drag.p.x = +Math.min(cfg.area.w, Math.max(0, h.x / W * cfg.area.w)).toFixed(1);
+    drag.p.y = +Math.min(cfg.area.h, Math.max(0, h.y / H * cfg.area.h)).toFixed(1); dirty = true;
+  }
+  if (field) {
+    const i = Math.min(field.nx - 1, Math.max(0, Math.floor(h.x / W * field.nx))), j = Math.min(field.ny - 1, Math.max(0, Math.floor(h.y / H * field.ny)));
+    $('#probe').textContent = `${(h.x / W * cfg.area.w).toFixed(1)} m, ${(h.y / H * cfg.area.h).toFixed(1)} m: ${field.f[j*field.nx + i].toFixed(1)} dB`;
+  } else $('#probe').textContent = '';
+});
+$('#map').addEventListener('pointerup', () => { if (drag) { drag = null; save(); buildTables(); } });
+$('#map').addEventListener('pointerleave', () => { $('#probe').textContent = ''; });
+
+connect();
+</script>
+</body>
+</html>
